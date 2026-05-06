@@ -149,8 +149,22 @@ sendNewSessionTicket sparams ctx usedCipher exts applicationSecret sfSentTime = 
     createNewSessionTicket life add nonce identity maxSize =
         NewSessionTicket13 life add nonce identity extensions
       where
+        -- coglative patch: omit the early_data extension when maxSize
+        -- is 0. RFC 9001 §4.6.1 forbids servers from sending the
+        -- early_data extension on a NewSessionTicket with
+        -- max_early_data_size != 0xffffffff. When tls-2.1.8 is used
+        -- through quic-0.2.11 with `scUse0RTT = False` (default),
+        -- serverEarlyDataSize is 0 and the unconditional emit here
+        -- produces a NST that violates §4.6.1 — Chromium (BoringSSL)
+        -- closes the QUIC connection with `protocol_violation:
+        -- "Unexpected post-handshake data"` ~1s after handshake
+        -- completes. Mirror the upstream tls-2.1.13 fix (PR #510):
+        -- omit the extension entirely when maxSize is 0; emit
+        -- normally otherwise.
         earlyDataExt = toExtensionRaw $ EarlyDataIndication $ Just $ fromIntegral maxSize
-        extensions = [earlyDataExt]
+        extensions
+          | maxSize == 0 = []
+          | otherwise    = [earlyDataExt]
     adjustLifetime i
         | i < 0 = 0
         | i > 604800 = 604800
